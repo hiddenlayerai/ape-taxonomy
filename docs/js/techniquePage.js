@@ -137,7 +137,7 @@ function renderTechnique(data, techniqueId) {
   const match = allTechniques.find(({ tech }) => tech.sourceId === techniqueId);
 
   if (!match) {
-    const target = `standard-view.html?unknownTechnique=${encodeURIComponent(techniqueId)}`;
+    const target = `ttps.html?unknownTechnique=${encodeURIComponent(techniqueId)}`;
     window.location.replace(target);
     return;
   }

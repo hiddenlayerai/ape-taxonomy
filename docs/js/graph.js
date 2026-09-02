@@ -132,21 +132,6 @@ document.addEventListener('DOMContentLoaded', () => {
     e.preventDefault();
   });
 
-  // Modal close handlers
-  const modalCloseBtn = document.getElementById('modal-close');
-  if (modalCloseBtn) {
-    modalCloseBtn.addEventListener('click', closeModal);
-  }
-  const modalOverlay = document.getElementById('modal-overlay');
-  if (modalOverlay) {
-    modalOverlay.addEventListener('click', e => {
-      if (e.target === modalOverlay) closeModal();
-    });
-  }
-  document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') closeModal();
-  });
-
   // Debounced resize handler
   window.addEventListener('resize', debounce(() => {
     if (allData) renderGraph(allData);
@@ -286,7 +271,7 @@ function handleDeepLink() {
   if (!hash) return;
   requestAnimationFrame(() => {
     const entry = itemIndex[hash];
-    if (entry) goToItemPage(item, categoryName);;
+    if (entry) goToItemPage(entry.item, entry.categoryName);
   });
 }
 
@@ -512,11 +497,7 @@ function renderGraph(data) {
 
   rootGroup.appendChild(centerG);
 
-  centerG.addEventListener('dblclick', () => {
-    clearGraphSearchState();
-    startBananaRain();
-    expandAllTacticsOneByOne();
-  });
+  centerG.addEventListener('dblclick', triggerCenterEasterEgg);
 
   const TACTIC_COLORS = [
     '#37C980',
@@ -926,6 +907,12 @@ function expandAllTactics() {
   }
 }
 
+function triggerCenterEasterEgg() {
+  clearGraphSearchState();
+  startBananaRain();
+  expandAllTacticsOneByOne();
+}
+
 function expandAllTacticsOneByOne() {
   dismissInitialGraphHint();
 
@@ -1174,11 +1161,18 @@ function setupTacticHover() {
 
 // ── Pan / zoom ───────────────────────────────────────────────
 function setupPanZoom(svg) {
+  // renderGraph() can run repeatedly, so remove existing listeners first.
+  svg.removeEventListener('wheel', onWheel);
+  svg.removeEventListener('touchstart', onTouchStart);
+  svg.removeEventListener('touchmove', onTouchMove);
+  svg.removeEventListener('touchend', onTouchEnd);
+  svg.removeEventListener('touchcancel', onTouchEnd);
+
   svg.addEventListener('wheel', onWheel, { passive: false });
   svg.addEventListener('touchstart', onTouchStart, { passive: false });
-  svg.addEventListener('touchmove',  onTouchMove,  { passive: false });
-  svg.addEventListener('touchend',   onTouchEnd,   { passive: false });
-  svg.addEventListener('touchcancel',onTouchEnd,   { passive: false });
+  svg.addEventListener('touchmove', onTouchMove, { passive: false });
+  svg.addEventListener('touchend', onTouchEnd, { passive: false });
+  svg.addEventListener('touchcancel', onTouchEnd, { passive: false });
 }
 
 function applyPanZoom() {
@@ -1213,8 +1207,13 @@ function onWheel(e) {
 }
 
 // ── Touch pan / pinch-zoom ───────────────────────────────────
-let touchPanState  = null; // { startClientX, startClientY, startTx, startTy }
-let pinchState     = null; // { startDist, startScale, midSvgX, midSvgY }
+let touchPanState   = null; // { startClientX, startClientY, startTx, startTy }
+let pinchState      = null; // { startDist, startScale, midSvgX, midSvgY }
+let centerTouchState = null; // possible tap on the root icon
+let lastCenterTapTime = 0;
+
+const DOUBLE_TAP_DELAY = 350;
+const TAP_MOVE_THRESHOLD = 12;
 
 function touchDist(t1, t2) {
   const dx = t1.clientX - t2.clientX;
@@ -1225,21 +1224,39 @@ function touchDist(t1, t2) {
 function onTouchStart(e) {
   e.preventDefault();
   const svg = document.getElementById('graph-svg');
+
   if (e.touches.length === 1) {
     pinchState = null;
     const touch = e.touches[0];
+    const hitElement = document.elementFromPoint(touch.clientX, touch.clientY);
+    const centerNode = hitElement?.closest('.graph-node-center');
 
-    // Check if the touch landed on a draggable node
-    const el = document.elementFromPoint(touch.clientX, touch.clientY);
-    const g  = el && el.closest('.graph-node');
-    if (g && !g.classList.contains('graph-node-center')) {
-      const id  = g.dataset.id;
+    // The center node is not a draggable .graph-node, so track it separately.
+    if (centerNode) {
+      centerTouchState = {
+        startClientX: touch.clientX,
+        startClientY: touch.clientY,
+        hasMoved: false,
+      };
+      dragState = null;
+      touchPanState = null;
+      return;
+    }
+
+    centerTouchState = null;
+    lastCenterTapTime = 0;
+
+    // Check if the touch landed on a draggable tactic or technique node.
+    const g = hitElement?.closest('.graph-node');
+    if (g) {
+      const id = g.dataset.id;
       const pos = nodePositions.get(id);
       if (pos) {
-        const pt       = getSVGPointFromClient(svg, touch.clientX, touch.clientY);
+        const pt = getSVGPointFromClient(svg, touch.clientX, touch.clientY);
         const tacticId = techToTactic.get(id) || null;
         const tacticPos = tacticId ? nodePositions.get(tacticId) : null;
         let techStartPositions = null;
+
         if (!tacticId) {
           techStartPositions = new Map();
           (tacticToTechs.get(id) || []).forEach(tid => {
@@ -1247,16 +1264,17 @@ function onTouchStart(e) {
             if (tp) techStartPositions.set(tid, { x: tp.x, y: tp.y });
           });
         }
+
         dragState = {
-          nodeId:            id,
-          startMouseX:       pt.x,
-          startMouseY:       pt.y,
-          startNodeX:        pos.x,
-          startNodeY:        pos.y,
-          hasMoved:          false,
+          nodeId: id,
+          startMouseX: pt.x,
+          startMouseY: pt.y,
+          startNodeX: pos.x,
+          startNodeY: pos.y,
+          hasMoved: false,
           tacticId,
-          tacticStartX:      tacticPos ? tacticPos.x : null,
-          tacticStartY:      tacticPos ? tacticPos.y : null,
+          tacticStartX: tacticPos ? tacticPos.x : null,
+          tacticStartY: tacticPos ? tacticPos.y : null,
           techStartPositions,
         };
         touchPanState = null;
@@ -1264,7 +1282,7 @@ function onTouchStart(e) {
       }
     }
 
-    // No node hit — pan
+    // No node hit — pan.
     touchPanState = {
       startClientX: touch.clientX,
       startClientY: touch.clientY,
@@ -1272,24 +1290,34 @@ function onTouchStart(e) {
       startTy: panZoom.ty,
     };
   } else if (e.touches.length === 2) {
-    // Cancel any in-progress node drag when a second finger lands
+    // Cancel tap/drag state when a second finger begins a pinch gesture.
+    centerTouchState = null;
+    lastCenterTapTime = 0;
+
     if (dragState) {
       if (dragState.hasMoved) wasDragging = true;
       dragState = null;
     }
+
     touchPanState = null;
-    const t1 = e.touches[0], t2 = e.touches[1];
-    const midClient = { x: (t1.clientX + t2.clientX) / 2, y: (t1.clientY + t2.clientY) / 2 };
+    const t1 = e.touches[0];
+    const t2 = e.touches[1];
+    const midClient = {
+      x: (t1.clientX + t2.clientX) / 2,
+      y: (t1.clientY + t2.clientY) / 2,
+    };
     const pt = svg.createSVGPoint();
-    pt.x = midClient.x; pt.y = midClient.y;
+    pt.x = midClient.x;
+    pt.y = midClient.y;
     const midSvg = pt.matrixTransform(svg.getScreenCTM().inverse());
+
     pinchState = {
-      startDist:  touchDist(t1, t2),
+      startDist: touchDist(t1, t2),
       startScale: panZoom.scale,
-      startTx:    panZoom.tx,
-      startTy:    panZoom.ty,
-      midSvgX:    midSvg.x,
-      midSvgY:    midSvg.y,
+      startTx: panZoom.tx,
+      startTy: panZoom.ty,
+      midSvgX: midSvg.x,
+      midSvgY: midSvg.y,
       midClientX: midClient.x,
       midClientY: midClient.y,
     };
@@ -1300,6 +1328,19 @@ function onTouchMove(e) {
   e.preventDefault();
   if (e.touches.length === 1) {
     const touch = e.touches[0];
+
+    if (centerTouchState) {
+      const distance = Math.hypot(
+        touch.clientX - centerTouchState.startClientX,
+        touch.clientY - centerTouchState.startClientY
+      );
+
+      if (distance > TAP_MOVE_THRESHOLD) {
+        centerTouchState.hasMoved = true;
+      }
+      return;
+    }
+
     if (dragState) {
       const svg = document.getElementById('graph-svg');
       const pt  = getSVGPointFromClient(svg, touch.clientX, touch.clientY);
@@ -1340,44 +1381,55 @@ function onTouchMove(e) {
 }
 
 function onTouchEnd(e) {
+  e.preventDefault();
+
   if (e.touches.length === 0) {
+    if (centerTouchState) {
+      const isTap = e.type !== 'touchcancel' && !centerTouchState.hasMoved;
+      centerTouchState = null;
+      dragState = null;
+      touchPanState = null;
+      pinchState = null;
+
+      if (!isTap) {
+        lastCenterTapTime = 0;
+        return;
+      }
+
+      const now = performance.now();
+      if (
+        lastCenterTapTime > 0 &&
+        now - lastCenterTapTime <= DOUBLE_TAP_DELAY
+      ) {
+        lastCenterTapTime = 0;
+        triggerCenterEasterEgg();
+      } else {
+        lastCenterTapTime = now;
+      }
+      return;
+    }
+
     if (dragState) {
       if (dragState.hasMoved) {
         wasDragging = true;
-      } else {
-        // Tap on a node — two-tap reveal on mobile for technique nodes
+      } else if (e.type !== 'touchcancel') {
         const entry = itemIndex[dragState.nodeId];
-        if (entry) {
-          const { item, categoryName } = entry;
-          const isTech = categoryName !== 'Tactic' && categoryName !== 'Objective';
-          if (isTech && window.innerWidth < 640) {
-            const tacticId = techToTactic.get(item.id);
-            if (tacticId && !revealedTactics.has(tacticId)) {
-              revealedTactics.add(tacticId);
-              (tacticToTechs.get(tacticId) || []).forEach(techId => {
-                const techEl = nodeElements.get(techId);
-                if (techEl) {
-                  const label = techEl.querySelector('.node-label-tech');
-                  if (label) label.style.display = '';
-                }
-              });
-              dragState = null;
-              return;
-            }
-          }
-          goToItemPage(item, categoryName);
-        }
+        if (entry) activateGraphItem(entry.item, entry.categoryName);
       }
       dragState = null;
     }
+
     touchPanState = null;
-    pinchState    = null;
+    pinchState = null;
   } else if (e.touches.length === 1) {
-    // One finger lifted — stop any node drag and switch to pan
+    // One finger lifted — stop any node drag and switch to pan.
+    centerTouchState = null;
+
     if (dragState) {
       if (dragState.hasMoved) wasDragging = true;
       dragState = null;
     }
+
     pinchState = null;
     touchPanState = {
       startClientX: e.touches[0].clientX,
@@ -1390,9 +1442,15 @@ function onTouchEnd(e) {
 
 // ── Drag interaction ─────────────────────────────────────────
 function setupDrag(svg) {
+  // renderGraph() can run repeatedly, so remove existing listeners first.
+  svg.removeEventListener('mousedown', onDragStart);
+  svg.removeEventListener('mousemove', onDragMove);
+  svg.removeEventListener('mouseup', onDragEnd);
+  svg.removeEventListener('mouseleave', onDragEnd);
+
   svg.addEventListener('mousedown', onDragStart);
   svg.addEventListener('mousemove', onDragMove);
-  svg.addEventListener('mouseup',   onDragEnd);
+  svg.addEventListener('mouseup', onDragEnd);
   svg.addEventListener('mouseleave', onDragEnd);
 }
 
@@ -1585,6 +1643,36 @@ function drawEdge(parent, x1, y1, x2, y2, CX, CY, cls, key, fromId, toId, color 
   if (key) edgeElements.set(key, { el: path, fromId, toId });
 }
 
+function revealTechniqueLabels(tacticId) {
+  revealedTactics.add(tacticId);
+
+  (tacticToTechs.get(tacticId) || []).forEach(techId => {
+    const techEl = nodeElements.get(techId);
+    if (!techEl) return;
+
+    const label = techEl.querySelector('.node-label-tech');
+    if (label) label.style.display = '';
+  });
+}
+
+function activateGraphItem(item, categoryName) {
+  if (categoryName === 'Tactic') {
+    dismissInitialGraphHint();
+    toggleTacticExpanded(item.id);
+    return;
+  }
+
+  if (window.innerWidth < 640) {
+    const tacticId = techToTactic.get(item.id);
+    if (tacticId && !revealedTactics.has(tacticId)) {
+      revealTechniqueLabels(tacticId);
+      return;
+    }
+  }
+
+  goToItemPage(item, categoryName);
+}
+
 // ── Node drawing ─────────────────────────────────────────────
 /**
  * Creates a <g> containing a <circle class="node-circle"> and a text label.
@@ -1623,40 +1711,25 @@ function drawNode(parent, x, y, r, angle, item, type, categoryName, CX, CY, colo
     addTechniqueCircleLabel(g, labelText, r);
   }
 
-  // Click handler — suppressed if the user was dragging
+  // Mouse, keyboard, and touch all resolve to the same activation behavior.
   g.addEventListener('click', () => {
-    if (wasDragging) { wasDragging = false; return; }
-
-    if (type === 'tactic') {
-      dismissInitialGraphHint();
-      toggleTacticExpanded(item.id);
+    if (wasDragging) {
+      wasDragging = false;
       return;
     }
-
-    if (type === 'tech' && window.innerWidth < 640) {
-      const tacticId = techToTactic.get(item.id);
-      if (tacticId && !revealedTactics.has(tacticId)) {
-        // First tap: reveal all technique labels for this tactic
-        revealedTactics.add(tacticId);
-        (tacticToTechs.get(tacticId) || []).forEach(techId => {
-          const techEl = nodeElements.get(techId);
-          if (techEl) {
-            const label = techEl.querySelector('.node-label-tech');
-            if (label) label.style.display = '';
-          }
-        });
-        return; // don't open modal yet
-      }
-    }
-    goToItemPage(item, categoryName);
+    activateGraphItem(item, categoryName);
   });
+
   g.addEventListener('keydown', e => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
+
       if (type === 'tactic') {
         dismissInitialGraphHint();
         toggleTacticExpanded(item.id);
-      } else goToItemPage(item, categoryName);
+      } else {
+        goToItemPage(item, categoryName);
+      }
     }
   });
 
@@ -2111,6 +2184,13 @@ function listMatches(items, q, mapper = item => item) {
 
 function getExampleText(example) {
   if (typeof example === 'string') return example;
+
+  if (Array.isArray(example?.turns)) {
+    return example.turns
+      .map(turn => turn?.prompt || '')
+      .join('\n');
+  }
+
   return example?.prompt || '';
 }
 

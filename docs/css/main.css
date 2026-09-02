@@ -1753,6 +1753,7 @@ main {
   height: 100%;
   min-height: 0;
   display: block;
+  touch-action: none;
   cursor: grab;
 }
 

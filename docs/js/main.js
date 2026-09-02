@@ -201,6 +201,13 @@ function listMatches(items, q, mapper = item => item) {
 
 function getExampleText(example) {
   if (typeof example === 'string') return example;
+
+  if (Array.isArray(example?.turns)) {
+    return example.turns
+      .map(turn => turn?.prompt || '')
+      .join('\n');
+  }
+
   return example?.prompt || '';
 }
 

@@ -139,7 +139,7 @@ function renderTactic(data, tacticId) {
   const tactic = (data.tactics || []).find(t => t.sourceId === tacticId);
 
   if (!tactic) {
-    const target = `standard-view.html?unknownTactic=${encodeURIComponent(tacticId)}`;
+    const target = `ttps.html?unknownTactic=${encodeURIComponent(tacticId)}`;
     window.location.replace(target);
     return;
   }
